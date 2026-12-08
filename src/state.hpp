@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -45,6 +46,12 @@ struct Shot {
     std::vector<Tick> after; // what it did next
 };
 
+// a background task (agent or command) this log's owner launched has ended
+struct TaskEnd {
+    std::string status; // completed, failed or killed
+    double at = 0;
+};
+
 // one log file being followed, leader or agent
 struct Tail {
     Kind kind = Kind::Claude;
@@ -75,6 +82,8 @@ struct Tail {
     std::string model; // when the log names it (Codex does)
     std::string thread_id; // Codex: its thread, for finding generated images
     std::vector<Shot> shots; // every image it looked at, oldest first
+    bool interrupted = false; // the last line is a stop ("[Request interrupted by user]")
+    std::map<std::string, TaskEnd> task_ends; // by task id, from its task notifications
 };
 
 struct Agent {
@@ -86,6 +95,8 @@ struct Agent {
     int depth = 1;
     bool finished = false;
     double finished_at = -1.0;
+    bool ended_by_log = false; // finished because of its log, not its meta file
+    std::string end_note; // "stopped", "failed", "went quiet"; empty for a normal finish
     double seen_at = 0.0;
     Tail tail;
 };

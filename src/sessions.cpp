@@ -222,6 +222,73 @@ static void settle_leader(Chat& chat, double now) {
     }
 }
 
+// an agent sitting on "thinking" (not waiting on a tool) whose log has been
+// quiet this long is gone; one waiting on a tool gets agent_stale_after
+static const double agent_quiet_after = 10 * 60;
+
+static const TaskEnd* find_end(const Tail& tail, const std::string& task) {
+    auto it = tail.task_ends.find(task);
+    return it == tail.task_ends.end() ? nullptr : &it->second;
+}
+
+// the notice goes to whoever launched the agent: the leader, or another agent
+static const TaskEnd* task_end(const Chat& chat, const Agent& agent) {
+    // the notice names the agent without its "agent-" prefix
+    std::string task = agent.id.rfind("agent-", 0) == 0 ? agent.id.substr(6) : agent.id;
+    for (const Agent& other : chat.agents) {
+        if (other.id == agent.parent_id) {
+            if (const TaskEnd* end = find_end(other.tail, task)) {
+                return end;
+            }
+        }
+    }
+    return find_end(chat.tail, task);
+}
+
+// Claude agents that were stopped or killed never write a closing line, and
+// their meta file never says "finished". Their own log ends with an interrupt
+// line, and whoever launched them gets a task notification; a resumed agent
+// writes again after both, which brings it back.
+static void settle_agents(Chat& chat, double now) {
+    for (Agent& agent : chat.agents) {
+        const Tail& tail = agent.tail;
+        if (!tail.opened || tail.last_line_at <= 0) {
+            continue;
+        }
+        double ended = -1;
+        std::string note;
+        if (tail.interrupted) {
+            ended = tail.last_line_at;
+            note = "stopped";
+        }
+        const TaskEnd* end = task_end(chat, agent);
+        if (ended < 0 && end && end->at >= tail.last_line_at - 2) {
+            ended = end->at;
+            note = end->status == "killed" ? "stopped" : end->status == "failed" ? "failed" : "";
+        }
+        if (ended < 0 && !agent.finished && tail.act == Act::Thinking &&
+            now - tail.last_line_at > agent_quiet_after) {
+            ended = tail.last_line_at;
+            note = "went quiet";
+        }
+        if (ended >= 0) {
+            if (!agent.finished) {
+                agent.finished = true;
+                agent.finished_at = ended;
+                agent.ended_by_log = true;
+            }
+            if (agent.ended_by_log) {
+                agent.end_note = note;
+            }
+        } else if (agent.finished && agent.ended_by_log && tail.last_line_at > agent.finished_at + 1) {
+            agent.finished = false;
+            agent.finished_at = -1;
+            agent.ended_by_log = false;
+            agent.end_note.clear();
+        }
+    }
+}
+
 void poll_all_tails(State& state) {
     for (Chat& chat : state.chats) {
         if (chat.project_dir.empty()) {
@@ -234,11 +301,14 @@ void poll_all_tails(State& state) {
         if (chat.kind == Kind::Codex) {
             settle_codex(chat, state.now);
         }
+        if (chat.kind == Kind::Claude) {
+            settle_agents(chat, state.now);
+        }
         settle_leader(chat, state.now);
         for (Agent& agent : chat.agents) {
             if (agent.finished) {
                 agent.tail.act = Act::Done;
-                agent.tail.detail = agent.model;
+                agent.tail.detail = agent.end_note.empty() ? agent.model : agent.end_note;
             }
         }
     }

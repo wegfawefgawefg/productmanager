@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <sys/stat.h>
@@ -329,10 +330,15 @@ static void read_assistant(Tail& tail, const json& msg, double now) {
     read_usage(tail, msg);
 }
 
+static bool is_interrupt(const std::string& text) {
+    return text.rfind("[Request interrupted by user", 0) == 0;
+}
+
 static void read_user(Tail& tail, const json& msg, double now) {
     const json& content = field(msg, "content");
     tail.turn_over = false;
     if (content.is_string()) {
+        tail.interrupted = is_interrupt(content.get<std::string>());
         set_act(tail, Act::Thinking, "new prompt", now);
         return;
     }
@@ -340,6 +346,9 @@ static void read_user(Tail& tail, const json& msg, double now) {
         return;
     }
     for (const json& block : content) {
+        if (str_field(block, "type") == "text" && is_interrupt(str_field(block, "text"))) {
+            tail.interrupted = true;
+        }
         if (str_field(block, "type") == "tool_result") {
             bool failed = bool_field(block, "is_error", false);
             tail.error_streak = failed ? tail.error_streak + 1 : 0;
@@ -366,9 +375,46 @@ double parse_timestamp(const std::string& text) {
     return (double)timegm(&tm) + millis * 0.001;
 }
 
+static std::string between(const std::string& s, const char* open, const char* close) {
+    size_t a = s.find(open);
+    if (a == std::string::npos) {
+        return "";
+    }
+    a += strlen(open);
+    size_t b = s.find(close, a);
+    return b == std::string::npos ? "" : s.substr(a, b - a);
+}
+
+// "<task-notification>" queued for this log's owner: one of its agents or
+// background commands stopped. Agents that are killed never write a last line
+// of their own, so this is how their end is known.
+static void read_task_end(Tail& tail, const std::string& line) {
+    json row = json::parse(line, nullptr, false);
+    if (row.is_discarded() || !row.is_object() || str_field(row, "operation") != "enqueue") {
+        return;
+    }
+    std::string content = str_field(row, "content");
+    std::string id = between(content, "<task-id>", "</task-id>");
+    std::string status = between(content, "<status>", "</status>");
+    double at = parse_timestamp(str_field(row, "timestamp"));
+    if (id.empty() || at <= 0 ||
+        (status != "completed" && status != "failed" && status != "killed")) {
+        return;
+    }
+    TaskEnd& end = tail.task_ends[id];
+    if (at >= end.at) {
+        end = {status, at};
+    }
+}
+
 static void read_line(Tail& tail, const std::string& line, double when) {
     if (tail.kind == Kind::Codex) {
         read_codex_line(tail, line, when);
+        return;
+    }
+    if (line.find("\"type\":\"queue-operation\"") != std::string::npos &&
+        line.find("<task-notification>") != std::string::npos) {
+        read_task_end(tail, line);
         return;
     }
     // skip the bookkeeping lines cheaply; they are most of the file
@@ -388,6 +434,7 @@ static void read_line(Tail& tail, const std::string& line, double when) {
         tail.started_at = when;
     }
     std::string type = str_field(row, "type");
+    tail.interrupted = false;
     if (type == "assistant") {
         read_assistant(tail, field(row, "message"), when);
     } else if (type == "user" && !bool_field(row, "isMeta", false)) {

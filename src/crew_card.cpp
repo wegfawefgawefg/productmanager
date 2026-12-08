@@ -234,7 +234,8 @@ static void draw_done_line(SDL_Renderer* r, const CrewFonts& fonts, const Agent&
     float lh = line_h(fonts.tiny);
     draw_icon(r, Act::Done, x, y, lh, now);
     double ran = std::max(0.0, tail.last_line_at - tail.started_at);
-    std::string right = "ran " + elapsed_text(ran) + ", done " +
+    std::string right = "ran " + elapsed_text(ran) + ", " +
+                        (agent.end_note.empty() ? "done" : agent.end_note) + " " +
                         elapsed_text(now - agent.finished_at) + " ago";
     float right_w = text_width(fonts.tiny, right);
     draw_text(r, fonts.tiny, x + w - right_w, y, right, text_dim);

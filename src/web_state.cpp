@@ -117,6 +117,7 @@ static json agent_json(const Chat& chat, const Agent& agent, double now) {
     j["parent"] = parent;
     j["finished"] = agent.finished;
     j["finished_ago"] = agent.finished ? now - agent.finished_at : 0;
+    j["end_note"] = agent.end_note;
     j["trouble"] = trouble(agent.tail, agent.finished, now);
     return j;
 }

@@ -125,6 +125,15 @@ autostart.
 - `<session>/subagents/agent-*.jsonl` and `.meta.json`: one per agent, with its
   description, model, parent and whether it finished.
 
+A stopped or killed agent never writes a closing line and its meta file never
+says it finished, so an agent also counts as ended when its log ends with
+"[Request interrupted by user]", or when whoever launched it (the leader, or
+a parent agent) got a task notification for it after its last line; such
+agents read "stopped" or "failed" instead of "done". One that later writes
+again (resumed) comes back. As a fallback, an agent sitting on "thinking"
+whose log has been quiet for 10 minutes counts as gone, and one waiting on a
+tool after 30.
+
 It checks the session files once a second and reads only what was appended to
 each log, four times a second. Everything it reads is already in the page
 cache, and it writes nothing to disk; viewers register themselves in

@@ -182,7 +182,7 @@ function agentTile(c, a) {
 function doneLine(a) {
   const ran = Math.max(0, a.last_line - a.started);
   return `<div class="done row"><span class="ellip">&#10003; ${esc(a.name)}</span>
-    <span class="dim">ran ${ago(ran)}, done ${ago(a.finished_ago)} ago</span></div>
+    <span class="dim">ran ${ago(ran)}, ${esc(a.end_note || "done")} ${ago(a.finished_ago)} ago</span></div>
     ${barcode(a, a.last_line)}`;
 }
 
