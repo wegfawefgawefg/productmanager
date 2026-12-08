@@ -141,4 +141,5 @@ struct State {
     int anchor_top = -1;
     float mouse_x = -1, mouse_y = -1;
     int corner = 1; // 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left
+    std::string output; // sway output the strip shows on; empty: the focused one
 };

@@ -3,12 +3,16 @@
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <fcntl.h>
+#include <cstdlib>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
+
+#include "wm.hpp"
 
 // run a program with arguments (no shell) and return what it printed
 std::string run_program(const std::vector<std::string>& args) {
@@ -95,9 +99,26 @@ static std::vector<std::string> split_lines(const std::string& text) {
     return lines;
 }
 
+// sway: the container of the process or of its nearest parent that has one
+// (the kitty that runs the chat's shell), as a con id
+static std::string sway_window_of(int pid) {
+    std::map<int, long> views = sway_windows_by_pid();
+    for (int p = pid; p > 1; p = parent_of(p)) {
+        auto it = views.find(p);
+        if (it != views.end()) {
+            return std::to_string(it->second);
+        }
+    }
+    return "";
+}
+
 // the first X window owned by the process or one of its parents (windows on
-// other i3 workspaces are unmapped, so visibility is not asked for)
+// other i3 workspaces are unmapped, so visibility is not asked for); under
+// sway the con id of its container
 static std::string window_of(int pid) {
+    if (on_sway()) {
+        return sway_window_of(pid);
+    }
     for (int p = pid; p > 1; p = parent_of(p)) {
         std::vector<std::string> wins =
             split_lines(run_program({"xdotool", "search", "--pid", std::to_string(p)}));
@@ -110,6 +131,10 @@ static std::string window_of(int pid) {
 
 static void focus_window(const std::string& win) {
     if (win.empty()) {
+        return;
+    }
+    if (on_sway()) {
+        sway_focus(atol(win.c_str()));
         return;
     }
     run_program({"i3-msg", "-q", "[id=" + win + "] focus"});

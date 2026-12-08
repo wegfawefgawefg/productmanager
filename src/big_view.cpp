@@ -1,6 +1,7 @@
 #include "big_view.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <functional>
 
 #include "focus.hpp"
@@ -38,26 +39,48 @@ void mark_shown_chats(const BigView& big, State& state) {
 }
 
 static void load_fonts(SDL_Renderer* r, CrewFonts& f, float title, float name, float body,
-                       float tiny) {
+                       float tiny, float density) {
     std::string assets = assets_dir();
-    load_font(r, f.title, assets + "/mono_bold.ttf", title);
-    load_font(r, f.name, assets + "/mono_bold.ttf", name);
-    load_font(r, f.body, assets + "/mono.ttf", body);
-    load_font(r, f.tiny, assets + "/mono.ttf", tiny);
+    load_font(r, f.title, assets + "/mono_bold.ttf", title, density);
+    load_font(r, f.name, assets + "/mono_bold.ttf", name, density);
+    load_font(r, f.body, assets + "/mono.ttf", body, density);
+    load_font(r, f.tiny, assets + "/mono.ttf", tiny, density);
+}
+
+// fonts baked for the window's pixel density, and the renderer scaled to
+// match, so layout stays in logical pixels and text is sharp on a scale-1.5
+// output under sway. Always 1 on X11.
+static void match_density(BigView& big) {
+    float d = SDL_GetWindowPixelDensity(big.window);
+    if (d <= 0) {
+        d = 1;
+    }
+    if (d == big.density) {
+        return;
+    }
+    big.density = d;
+    SDL_SetRenderScale(big.renderer, d, d);
+    load_fonts(big.renderer, big.fonts[0], 22, 16, 14, 12, d);
+    load_fonts(big.renderer, big.fonts[1], 26, 20, 16, 14, d);
+    load_fonts(big.renderer, big.fonts[2], 30, 25, 19, 16, d);
+    load_fonts(big.renderer, big.small_fonts, 20, 17, 14, 12, d);
 }
 
 bool open_big(BigView& big, const char* title) {
-    big.window = SDL_CreateWindow(title, 1080, 960, SDL_WINDOW_RESIZABLE);
+    const char* driver = SDL_GetCurrentVideoDriver();
+    bool wayland = driver && strcmp(driver, "wayland") == 0;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
+    if (wayland) {
+        flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    }
+    big.window = SDL_CreateWindow(title, 1080, 960, flags);
     big.renderer = big.window ? SDL_CreateRenderer(big.window, nullptr) : nullptr;
     if (!big.renderer) {
         SDL_Log("viewer window: %s", SDL_GetError());
         return false;
     }
     SDL_SetRenderVSync(big.renderer, 1);
-    load_fonts(big.renderer, big.fonts[0], 22, 16, 14, 12);
-    load_fonts(big.renderer, big.fonts[1], 26, 20, 16, 14);
-    load_fonts(big.renderer, big.fonts[2], 30, 25, 19, 16);
-    load_fonts(big.renderer, big.small_fonts, 20, 17, 14, 12);
+    match_density(big);
     return true;
 }
 
@@ -200,8 +223,10 @@ void draw_big(BigView& big, State& state) {
     big.hits.clear();
     int out_w, out_h;
     SDL_GetRenderOutputSize(r, &out_w, &out_h);
-    float w = (float)out_w;
-    float h = (float)out_h;
+    float scale_x = 1, scale_y = 1; // the output density under sway, else 1
+    SDL_GetRenderScale(r, &scale_x, &scale_y);
+    float w = out_w / scale_x;
+    float h = out_h / scale_y;
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r, look::bg.r, look::bg.g, look::bg.b, 255);
     SDL_RenderClear(r);
@@ -239,6 +264,10 @@ void draw_big(BigView& big, State& state) {
 
 void big_event(BigView& big, State& state, const SDL_Event& event) {
     switch (event.type) {
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+        match_density(big);
+        break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         big.mouse_x = -1;
         big.mouse_y = -1;

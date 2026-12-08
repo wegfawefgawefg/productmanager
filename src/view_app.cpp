@@ -5,11 +5,13 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <unistd.h>
 
 #include "apps.hpp"
 #include "big_view.hpp"
 #include "capture.hpp"
 #include "focus.hpp"
+#include "layer_shell.hpp"
 #include "paths.hpp"
 #include "sessions.hpp"
 #include "state.hpp"
@@ -29,7 +31,12 @@ struct WindowCache {
     double refreshed_at = 0;
 };
 
+// this viewer in the window manager's tree: its X window id under i3, its
+// container id under sway (where native windows have no X id)
 static long own_window(SDL_Window* window) {
+    if (on_sway()) {
+        return sway_window_of_pid(getpid());
+    }
     return (long)SDL_GetNumberProperty(SDL_GetWindowProperties(window),
                                        SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
 }
@@ -46,7 +53,7 @@ static std::string cached_window(WindowCache& cache, const Chat& chat, double no
     return cache.by_pid[chat.pid] = chat_window(chat);
 }
 
-// the chats whose terminals sit on the same i3 workspace as this window
+// the chats whose terminals sit on the same workspace as this window
 static std::vector<int> chats_on_my_workspace(State& state, WindowCache& cache, long me) {
     std::map<long, std::string> spaces = window_workspaces();
     auto mine = spaces.find(me);
@@ -116,6 +123,9 @@ int run_view(int argc, char** argv) {
     state.home = home_dir();
     bool move_once = pinned != 0 && shot_path.empty();
 
+    if (shot_path.empty()) {
+        prefer_wayland_driver();
+    }
     SDL_SetHint(SDL_HINT_APP_ID, app_name);
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetAppMetadata(app_name, "0.3", app_name);

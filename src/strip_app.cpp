@@ -10,6 +10,7 @@
 #include "apps.hpp"
 #include "capture.hpp"
 #include "focus.hpp"
+#include "layer_shell.hpp"
 #include "paths.hpp"
 #include "sessions.hpp"
 #include "state.hpp"
@@ -142,6 +143,55 @@ static void resize_in_place(SDL_Window* window, const State& state) {
     }
 }
 
+// the output the strip lives on under sway: the first word of
+// ~/.config/productmanager/output ("DP-2"); empty: the focused output
+static std::string strip_output_setting() {
+    std::ifstream in(home_dir() + "/.config/productmanager/output");
+    std::string name;
+    in >> name;
+    return name;
+}
+
+// under sway: a layer-shell surface on the top layer, against the chosen
+// corner with the same 8px margin as place_window. Every workspace shows it
+// (like i3's sticky), it never takes keyboard focus, and it takes clicks.
+static LayerSurface* open_layer(SDL_Window* window, const State& state) {
+    const int margin = 8;
+    LayerSpec spec;
+    spec.level = LayerLevel::top;
+    spec.name = app_name;
+    bool right = state.corner == 1 || state.corner == 2;
+    bool bottom = state.corner == 2 || state.corner == 3;
+    spec.edges = (bottom ? layer_edge_bottom : layer_edge_top) |
+                 (right ? layer_edge_right : layer_edge_left);
+    spec.margin_top = bottom ? 0 : margin;
+    spec.margin_bottom = bottom ? margin : 0;
+    spec.margin_right = right ? margin : 0;
+    spec.margin_left = right ? 0 : margin;
+    spec.output = state.output.empty() ? nullptr : state.output.c_str();
+    return layer_surface_new(window, spec);
+}
+
+// fonts baked for the window's pixel density, and the renderer scaled to
+// match, so drawing stays in logical pixels and text is sharp at 1.5.
+// Always 1 on X11.
+static void match_density(SDL_Window* window, SDL_Renderer* renderer, Fonts& fonts,
+                          float& density) {
+    float d = SDL_GetWindowPixelDensity(window);
+    if (d <= 0) {
+        d = 1;
+    }
+    if (d == density) {
+        return;
+    }
+    density = d;
+    SDL_SetRenderScale(renderer, d, d);
+    std::string assets = assets_dir();
+    load_font(renderer, fonts.name, assets + "/mono_bold.ttf", 14, d);
+    load_font(renderer, fonts.small, assets + "/mono.ttf", 13, d);
+    load_font(renderer, fonts.tiny, assets + "/mono.ttf", 11, d);
+}
+
 int run_strip(int argc, char** argv) {
     std::string shot_path;
     State state;
@@ -150,7 +200,12 @@ int run_strip(int argc, char** argv) {
             shot_path = argv[++i];
         } else if (!strcmp(argv[i], "--corner") && i + 1 < argc) {
             state.corner = atoi(argv[++i]) & 3;
+        } else if (!strcmp(argv[i], "--output") && i + 1 < argc) {
+            state.output = argv[++i];
         }
+    }
+    if (state.output.empty()) {
+        state.output = strip_output_setting();
     }
     state.home = home_dir();
     std::string pid_file = runtime_dir() + "/strip.pid";
@@ -159,6 +214,9 @@ int run_strip(int argc, char** argv) {
     }
 
     // window: borderless, on top, never takes keyboard focus
+    if (shot_path.empty()) {
+        prefer_wayland_driver();
+    }
     SDL_SetHint(SDL_HINT_APP_ID, app_name);
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetAppMetadata(app_name, "0.3", app_name);
@@ -166,11 +224,41 @@ int run_strip(int argc, char** argv) {
         SDL_Log("SDL_Init: %s", SDL_GetError());
         return 1;
     }
-    SDL_WindowFlags flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALWAYS_ON_TOP |
-                            SDL_WINDOW_UTILITY | SDL_WINDOW_NOT_FOCUSABLE;
-    // the i3 rule floats exactly this title
-    SDL_Window* window = SDL_CreateWindow(app_name, state.win_w, state.win_h, flags);
-    SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
+    SDL_Window* window = nullptr;
+    SDL_Renderer* renderer = nullptr;
+    LayerSurface* layer = nullptr;
+    if (sdl_on_wayland() && layer_shell_offered()) {
+        // OpenGL from the start, so the renderer never recreates the surface
+        // under its layer role; GL's swap also never blocks for long while
+        // the output is off
+        window = create_layer_window(app_name, state.win_w, state.win_h,
+                                     SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        renderer = window ? SDL_CreateRenderer(window, "opengl") : nullptr;
+        layer = renderer ? open_layer(window, state) : nullptr;
+        if (!layer || !layer_surface_show(layer)) {
+            SDL_Log("layer shell: %s; using a normal window", SDL_GetError());
+            layer_surface_free(layer);
+            layer = nullptr;
+            if (renderer) {
+                SDL_DestroyRenderer(renderer);
+            }
+            if (window) {
+                SDL_DestroyWindow(window);
+            }
+            renderer = nullptr;
+            window = nullptr;
+        }
+    }
+    if (!window) {
+        SDL_WindowFlags flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALWAYS_ON_TOP |
+                                SDL_WINDOW_UTILITY | SDL_WINDOW_NOT_FOCUSABLE;
+        if (sdl_on_wayland()) {
+            flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        }
+        // the i3 rule floats exactly this title
+        window = SDL_CreateWindow(app_name, state.win_w, state.win_h, flags);
+        renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
+    }
     if (!renderer) {
         SDL_Log("window: %s", SDL_GetError());
         return 1;
@@ -178,10 +266,8 @@ int run_strip(int argc, char** argv) {
     SDL_SetRenderVSync(renderer, 1);
 
     Fonts fonts;
-    std::string assets = assets_dir();
-    load_font(renderer, fonts.name, assets + "/mono_bold.ttf", 14);
-    load_font(renderer, fonts.small, assets + "/mono.ttf", 13);
-    load_font(renderer, fonts.tiny, assets + "/mono.ttf", 11);
+    float density = 0;
+    match_density(window, renderer, fonts, density);
 
     int frames = 0;
     bool running = true;
@@ -200,6 +286,9 @@ int run_strip(int argc, char** argv) {
                 // where the window system put it, with the width we asked for
                 state.anchor_right = event.window.data1 + state.win_w;
                 state.anchor_top = event.window.data2;
+            } else if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                       event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+                match_density(window, renderer, fonts, density);
             } else if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
                 state.mouse_x = -1;
                 state.mouse_y = -1;
@@ -221,6 +310,13 @@ int run_strip(int argc, char** argv) {
             state.next_tail_poll = state.now + 0.25;
         }
 
+        // sway closes a layer surface when its output goes away: show it
+        // again, on whichever output has focus now
+        if (layer && !layer_surface_shown(layer) && !layer_surface_show(layer)) {
+            SDL_Delay(1000);
+            continue;
+        }
+
         // draw frame
         int old_w = state.win_w;
         int old_h = state.win_h;
@@ -232,7 +328,12 @@ int run_strip(int argc, char** argv) {
             running = false;
         }
         SDL_RenderPresent(renderer);
-        if (frames == 1) {
+        if (layer) {
+            // the anchored corner stays put: it grows away from it
+            if (frames == 1 || state.win_w != old_w || state.win_h != old_h) {
+                layer_surface_resize(layer, state.win_w, state.win_h);
+            }
+        } else if (frames == 1) {
             place_window(window, state);
         } else if (state.win_w != old_w || state.win_h != old_h) {
             resize_in_place(window, state);
@@ -244,6 +345,7 @@ int run_strip(int argc, char** argv) {
         unlink(pid_file.c_str());
     }
     SDL_DestroyRenderer(renderer);
+    layer_surface_free(layer);
     SDL_DestroyWindow(window);
     SDL_Quit();
     return 0;

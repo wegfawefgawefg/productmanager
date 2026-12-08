@@ -6,7 +6,6 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 
-static const int atlas_size = 512;
 
 static std::vector<unsigned char> read_bytes(const std::string& path) {
     std::vector<unsigned char> out;
@@ -23,18 +22,40 @@ static std::vector<unsigned char> read_bytes(const std::string& path) {
     return out;
 }
 
-bool load_font(SDL_Renderer* renderer, Font& font, const std::string& path, float size) {
+// packs the glyphs at the baked pixel size; false when they do not fit
+static bool pack_glyphs(const std::vector<unsigned char>& ttf, float pixels, int atlas_size,
+                        std::vector<unsigned char>& alpha, stbtt_packedchar* chars) {
+    alpha.assign((size_t)atlas_size * atlas_size, 0);
+    stbtt_pack_context pack;
+    stbtt_PackBegin(&pack, alpha.data(), atlas_size, atlas_size, 0, 1, nullptr);
+    stbtt_PackSetOversampling(&pack, 2, 2);
+    int ok = stbtt_PackFontRange(&pack, ttf.data(), 0, pixels, 32, 96, chars);
+    stbtt_PackEnd(&pack);
+    return ok != 0;
+}
+
+void free_font(Font& font) {
+    if (font.atlas) {
+        SDL_DestroyTexture(font.atlas);
+    }
+    font = Font{};
+}
+
+bool load_font(SDL_Renderer* renderer, Font& font, const std::string& path, float size,
+               float density) {
+    free_font(font);
     std::vector<unsigned char> ttf = read_bytes(path);
     if (ttf.empty()) {
         SDL_Log("font missing: %s", path.c_str());
         return false;
     }
-    std::vector<unsigned char> alpha(atlas_size * atlas_size);
-    stbtt_pack_context pack;
-    stbtt_PackBegin(&pack, alpha.data(), atlas_size, atlas_size, 0, 1, nullptr);
-    stbtt_PackSetOversampling(&pack, 2, 2);
-    stbtt_PackFontRange(&pack, ttf.data(), 0, size, 32, 96, font.chars);
-    stbtt_PackEnd(&pack);
+    const float pixels = size * density;
+    std::vector<unsigned char> alpha;
+    int atlas_size = 512;
+    // big sizes on a scaled output outgrow the usual atlas
+    while (!pack_glyphs(ttf, pixels, atlas_size, alpha, font.chars) && atlas_size < 4096) {
+        atlas_size *= 2;
+    }
 
     stbtt_fontinfo info;
     stbtt_InitFont(&info, ttf.data(), 0);
@@ -42,6 +63,8 @@ bool load_font(SDL_Renderer* renderer, Font& font, const std::string& path, floa
     stbtt_GetFontVMetrics(&info, &ascent, &descent, &gap);
     font.ascent = ascent * stbtt_ScaleForPixelHeight(&info, size);
     font.size = size;
+    font.density = density;
+    font.atlas_size = atlas_size;
 
     // white pixels carrying the glyph coverage as alpha, so color mod tints it
     std::vector<uint32_t> rgba(atlas_size * atlas_size);
@@ -64,7 +87,7 @@ float text_width(const Font& font, const std::string& text) {
         }
         x += font.chars[c - 32].xadvance;
     }
-    return x;
+    return x / font.density;
 }
 
 std::string fit_text(const Font& font, const std::string& text, float max_w) {
@@ -85,8 +108,12 @@ void draw_text(SDL_Renderer* renderer, const Font& font, float x, float y, const
     }
     SDL_SetTextureColorMod(font.atlas, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(font.atlas, color.a);
-    float pen_x = x;
-    float pen_y = y + font.ascent;
+    // the pen walks in baked (device) pixels, starting on a whole device
+    // pixel; each quad goes back to logical units for the scaled renderer
+    const float d = font.density;
+    const int atlas_size = font.atlas_size;
+    float pen_x = d == 1 ? x : SDL_roundf(x * d);
+    float pen_y = d == 1 ? y + font.ascent : SDL_roundf((y + font.ascent) * d);
     for (unsigned char c : text) {
         if (c < 32 || c >= 128) {
             c = '?';
@@ -95,7 +122,7 @@ void draw_text(SDL_Renderer* renderer, const Font& font, float x, float y, const
         stbtt_GetPackedQuad(font.chars, atlas_size, atlas_size, c - 32, &pen_x, &pen_y, &q, 0);
         SDL_FRect src = {q.s0 * atlas_size, q.t0 * atlas_size, (q.s1 - q.s0) * atlas_size,
                          (q.t1 - q.t0) * atlas_size};
-        SDL_FRect dst = {q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0};
+        SDL_FRect dst = {q.x0 / d, q.y0 / d, (q.x1 - q.x0) / d, (q.y1 - q.y0) / d};
         SDL_RenderTexture(renderer, font.atlas, &src, &dst);
     }
 }

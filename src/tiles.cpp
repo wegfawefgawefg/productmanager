@@ -337,5 +337,7 @@ void draw_tiles(SDL_Renderer* r, State& state, const Fonts& fonts) {
     // the panel edge, like the machine's other OSDs
     int out_w, out_h;
     SDL_GetRenderOutputSize(r, &out_w, &out_h);
-    rect_outline(r, 0, 0, (float)out_w, (float)out_h, 1, look::text);
+    float scale_x = 1, scale_y = 1; // the output density under sway, else 1
+    SDL_GetRenderScale(r, &scale_x, &scale_y);
+    rect_outline(r, 0, 0, out_w / scale_x, out_h / scale_y, 1, look::text);
 }

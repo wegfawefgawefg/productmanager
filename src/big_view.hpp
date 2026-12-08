@@ -15,6 +15,7 @@ struct BigView {
     CrewFonts small_fonts;
     std::vector<int> shown; // chat pids; empty shows every working chat
     std::vector<HitBox> hits;
+    float density = 0; // the fonts were baked for this pixel density
     float mouse_x = -1;
     float mouse_y = -1;
 };

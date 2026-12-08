@@ -38,6 +38,10 @@ target_compile_definitions(productmanager
 target_compile_options(productmanager PRIVATE -Wall -Wextra)
 target_link_libraries(productmanager PRIVATE SDL3::SDL3)
 
+# Under sway the strip is a layer-shell surface
+include(${CMAKE_CURRENT_SOURCE_DIR}/layershell/layer_shell.cmake)
+layer_shell_add(productmanager)
+
 install(TARGETS productmanager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY assets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/productmanager)
 # pm: the short name

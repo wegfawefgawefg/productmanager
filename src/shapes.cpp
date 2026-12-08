@@ -98,6 +98,13 @@ void rounded_rect(SDL_Renderer* r, float x, float y, float w, float h, float rad
 }
 
 void rect_outline(SDL_Renderer* r, float x, float y, float w, float h, float width, SDL_Color c) {
+    // a 1px border stays one device pixel when the renderer is scaled for a
+    // fractional output (1.5 under sway), instead of a blurry 1.5
+    float scale_x = 1, scale_y = 1;
+    SDL_GetRenderScale(r, &scale_x, &scale_y);
+    if (width == 1 && scale_x > 1) {
+        width = SDL_floorf(scale_x) / scale_x;
+    }
     fill_rect(r, x, y, w, width, c);
     fill_rect(r, x, y + h - width, w, width, c);
     fill_rect(r, x, y + width, width, h - width * 2, c);

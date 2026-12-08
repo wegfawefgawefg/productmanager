@@ -80,8 +80,10 @@ browser's "Add to Home screen" / "Install app" to get a full-screen app icon.
 
 ## Build and install
 
-Linux and X11. Needs CMake 3.25+, a C++20 compiler and Ninja. SDL 3.4 is used
-if installed, otherwise CMake fetches it and links it statically.
+Linux, under i3 (X11) or sway. Needs CMake 3.25+, a C++20 compiler and Ninja.
+SDL 3.4 is used if installed, otherwise CMake fetches it and links it
+statically. The sway support needs `wayland-client`, `wayland-scanner` and
+`wayland-protocols`; without them it builds for X11 only.
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build build
@@ -96,6 +98,20 @@ let viewers tile, without either taking focus when they open:
 
     for_window [class="^productmanager$" title="^productmanager$"] floating enable, sticky enable, border none
     no_focus [class="^productmanager$"]
+
+Under sway the windows are native Wayland ones, drawn at the output's real
+scale. The strip is a layer-shell surface instead of a window: in its corner
+(`--corner`, top right by default, 8px in) on every workspace, never focused,
+still clickable; it cannot be dragged there. Viewers are normal tiled windows
+with app_id `productmanager`, and jumping to a chat uses `swaymsg` and the
+sway tree (`tmux` as before). The matching sway rule:
+
+    no_focus [app_id="^productmanager$"]
+
+With several monitors the strip opens on whichever one has focus. To keep it
+on one, put the output's name in `~/.config/productmanager/output` (for
+example `DP-2`; `swaymsg -t get_outputs` lists them), or pass `--output NAME`.
+When that output is missing, it falls back to the focused one.
 
 To start the strip on login, put `productmanager start` in your session
 autostart.
