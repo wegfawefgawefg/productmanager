@@ -169,3 +169,8 @@ Other agents (Antigravity, Hermes and more) are planned; see
 Fonts: DejaVu Sans Mono (see `assets/LICENSE-DejaVu.txt`). Vendored single
 headers: stb_truetype, stb_image and stb_image_write by Sean Barrett, and
 nlohmann/json.
+
+## License
+
+GPL-3.0 (see `LICENSE`). The vendored headers, the layer-shell protocol file
+and the fonts keep their own licenses.
